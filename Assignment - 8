@@ -1,0 +1,258 @@
+# ==========================================
+# Q1. Text Preprocessing, Tokenization & Frequency Distribution
+# ==========================================
+import re
+import nltk
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from nltk.tokenize import word_tokenize, sent_tokenize
+from nltk.corpus import stopwords
+from nltk.probability import FreqDist
+from nltk.stem import PorterStemmer, WordNetLemmatizer
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+from textblob import TextBlob
+from wordcloud import WordCloud
+from tensorflow.keras.preprocessing.text import Tokenizer
+from tensorflow.keras.preprocessing.sequence import pad_sequences
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Embedding, LSTM, Dense
+
+nltk.download('punkt')
+nltk.download('punkt_tab')
+nltk.download('stopwords')
+nltk.download('wordnet')
+nltk.download('omw-1.4')
+
+print("----- Q1 -----")
+text = """Space exploration has always fascinated humanity with its endless mysteries.
+Modern rockets and reusable boosters have dramatically reduced the cost of reaching orbit.
+Scientists use powerful telescopes to study distant galaxies and search for exoplanets.
+Robotic rovers on Mars continuously collect soil samples and send valuable data back to Earth.
+International space agencies collaborate on missions to build sustainable lunar bases.
+In the coming decades, human travel to Mars could become an exciting reality."""
+
+# 1. Convert to lowercase and remove punctuation using re
+clean_text = re.sub(r'[^\w\s]', '', text.lower())
+print("Cleaned Text:\n", clean_text)
+
+# 2. Tokenize into sentences and words
+sentences = sent_tokenize(text)
+words = word_tokenize(clean_text)
+print("\nSentences:", sentences)
+print("\nWords:", words)
+
+# 3. Compare Python split() vs NLTK word_tokenize()
+# Comparison:
+# - split() only splits on whitespace, leaving punctuation attached (e.g., "launch;", "land!") and contractions intact ("don't").
+# - word_tokenize() separates punctuation into standalone tokens and splits contractions ("don't" -> ["do", "n't"]).
+sample = "SpaceX's rockets don't just launch; they land!"
+print("\nPython split():", sample.split())
+print("NLTK word_tokenize():", word_tokenize(sample))
+
+# 4. Remove stopwords
+stop_words = set(stopwords.words('english'))
+filtered_words = [w for w in words if w not in stop_words]
+print("\nFiltered Words (No Stopwords):", filtered_words)
+
+# 5. Word frequency distribution
+freq_dist = FreqDist(filtered_words)
+print("\nWord Frequency Distribution:")
+for word, freq in freq_dist.most_common():
+    print(f"{word}: {freq}")
+
+
+# ==========================================
+# Q2. Alphabet Extraction, Stemming & Lemmatization
+# ==========================================
+print("\n----- Q2 -----")
+
+# 1. Extract all words with only alphabets using re.findall()
+alpha_words = re.findall(r'\b[a-zA-Z]+\b', text.lower())
+
+# 2. Remove stopwords
+filtered_words_q2 = [w for w in alpha_words if w not in stop_words]
+
+# 3. Stemming with PorterStemmer
+stemmer = PorterStemmer()
+stemmed_words = [stemmer.stem(w) for w in filtered_words_q2]
+
+# 4. Lemmatization with WordNetLemmatizer
+lemmatizer = WordNetLemmatizer()
+lemmatized_words = [lemmatizer.lemmatize(w) for w in filtered_words_q2]
+
+# 5. Compare stemmed and lemmatized outputs
+# Comparison:
+# - Stemming chops off word endings heuristically, often creating non-dictionary roots (e.g., mysteries -> mysteri).
+# - Lemmatization uses vocabulary/morphology to return valid base dictionary words (e.g., mysteries -> mystery).
+# - Prefer stemming for speed (e.g., search indexing); prefer lemmatization for accuracy/meaning (e.g., chatbots, sentiment analysis).
+print(f"{'Original':<15} {'Stemmed':<15} {'Lemmatized':<15}")
+print("-" * 45)
+for orig, stem, lemma in zip(filtered_words_q2, stemmed_words, lemmatized_words):
+    print(f"{orig:<15} {stem:<15} {lemma:<15}")
+
+
+# ==========================================
+# Q3. Bag of Words (CountVectorizer) & TF-IDF
+# ==========================================
+print("\n----- Q3 -----")
+
+texts = [
+    "The new smartphone has an amazing camera and long battery life.",
+    "Battery life is decent, but the phone screen scratches easily.",
+    "Amazing camera quality for night photography and crisp video recording."
+]
+
+# 1. Bag of Words using CountVectorizer
+count_vec = CountVectorizer(stop_words='english')
+bow_matrix = count_vec.fit_transform(texts)
+bow_df = pd.DataFrame(bow_matrix.toarray(), columns=count_vec.get_feature_names_out())
+print("Bag of Words:\n", bow_df)
+
+# 2. TF-IDF using TfidfVectorizer
+tfidf_vec = TfidfVectorizer(stop_words='english')
+tfidf_matrix = tfidf_vec.fit_transform(texts)
+feature_names = np.array(tfidf_vec.get_feature_names_out())
+tfidf_df = pd.DataFrame(tfidf_matrix.toarray(), columns=feature_names)
+print("\nTF-IDF Scores:\n", tfidf_df.round(3))
+
+# 3. Print and interpret top 3 keywords from each text using TF-IDF
+# Interpretation: TF-IDF down-weights words shared across texts (like camera, battery, life)
+# and highlights terms unique to each text, capturing its main distinguishing topic.
+print("\nTop 3 Keywords per Text:")
+for i, row in enumerate(tfidf_matrix.toarray()):
+    top_indices = row.argsort()[-3:][::-1]
+    top_keywords = [(feature_names[idx], round(row[idx], 3)) for idx in top_indices]
+    print(f"Text {i+1}: {top_keywords}")
+
+
+# ==========================================
+# Q4. Jaccard Similarity & Cosine Similarity
+# ==========================================
+print("\n----- Q4 -----")
+
+text_ai = """Artificial Intelligence enables machines to learn from data and make intelligent decisions.
+It powers voice assistants, recommendation engines, and autonomous vehicles across modern industries.
+Machine learning and deep neural networks allow systems to recognize patterns with high accuracy.
+AI automates repetitive tasks and helps businesses analyze massive datasets quickly."""
+
+text_blockchain = """Blockchain is a decentralized digital ledger that records transactions across many computers.
+Each block contains cryptographic hashes that link it securely to the previous block.
+This technology ensures transparency, immutability, and trust without needing a central authority.
+Blockchain powers cryptocurrencies, smart contracts, and secure supply chain tracking systems."""
+
+# 1. Preprocess and tokenize both texts
+def preprocess(t):
+    cleaned = re.sub(r'[^a-zA-Z\s]', '', t.lower())
+    return [w for w in word_tokenize(cleaned) if w not in stop_words]
+
+tokens_ai = preprocess(text_ai)
+tokens_bc = preprocess(text_blockchain)
+
+# 2a. Jaccard Similarity using sets
+set_ai, set_bc = set(tokens_ai), set(tokens_bc)
+jaccard_sim = len(set_ai.intersection(set_bc)) / len(set_ai.union(set_bc))
+
+# 2b. Cosine Similarity using TfidfVectorizer + cosine_similarity()
+vectorizer = TfidfVectorizer()
+tfidf_mat_q4 = vectorizer.fit_transform([" ".join(tokens_ai), " ".join(tokens_bc)])
+cos_sim = cosine_similarity(tfidf_mat_q4[0:1], tfidf_mat_q4[1:2])[0][0]
+
+print(f"Jaccard Similarity: {jaccard_sim:.4f}")
+print(f"Cosine Similarity:  {cos_sim:.4f}")
+
+
+# ==========================================
+# Q5. Sentiment Analysis (TextBlob) & Word Cloud
+# ==========================================
+print("\n----- Q5 -----")
+
+reviews = [
+    "This wireless headphone has incredible sound quality, deep bass, and comfortable ear cushions.",
+    "Fast shipping and the product works smoothly right out of the box. Totally worth the price!",
+    "The battery died after two days and customer support was unhelpful and rude.",
+    "The package arrived on Tuesday as scheduled."
+]
+
+positive_reviews = []
+
+# 1 & 2. Polarity, Subjectivity, and Classification
+for i, review in enumerate(reviews, 1):
+    blob = TextBlob(review)
+    polarity = blob.sentiment.polarity
+    subjectivity = blob.sentiment.subjectivity
+
+    if polarity > 0.05:
+        sentiment = "Positive"
+        positive_reviews.append(review)
+    elif polarity < -0.05:
+        sentiment = "Negative"
+    else:
+        sentiment = "Neutral"
+
+    print(f"Review {i}: {sentiment} | Polarity: {polarity:.3f} | Subjectivity: {subjectivity:.3f}")
+
+# 3. Word Cloud for all Positive Reviews
+positive_text = " ".join(positive_reviews)
+wordcloud = WordCloud(width=800, height=400, background_color='white').generate(positive_text)
+
+plt.figure(figsize=(10, 5))
+plt.imshow(wordcloud, interpolation='bilinear')
+plt.axis('off')
+plt.title("Word Cloud - Positive Reviews")
+plt.show()
+
+
+# ==========================================
+# Q6. Text Generation using Keras Tokenizer & LSTM
+# ==========================================
+print("\n----- Q6 -----")
+
+data = """Artificial intelligence is transforming the way people live and work every single day.
+Smart algorithms help doctors detect diseases early and assist teachers in personalizing lessons.
+In transportation, self driving cars use sensors and deep learning to navigate busy city streets safely.
+Businesses rely on predictive models to understand customer behavior and optimize global supply chains.
+Creative tools now help artists compose music, write stories, and design stunning digital artwork.
+As technology continues to evolve rapidly, responsible development ensures that innovation benefits everyone.
+The future of computing promises deeper collaboration between human creativity and machine intelligence."""
+
+# 1. Tokenize text using Tokenizer()
+tokenizer = Tokenizer()
+tokenizer.fit_on_texts([data])
+total_words = len(tokenizer.word_index) + 1
+
+# 2. Create input sequences and build simple LSTM model
+input_sequences = []
+for line in data.split('\n'):
+    token_list = tokenizer.texts_to_sequences([line])[0]
+    for i in range(1, len(token_list)):
+        input_sequences.append(token_list[:i+1])
+
+max_seq_len = max(len(seq) for seq in input_sequences)
+input_sequences = np.array(pad_sequences(input_sequences, maxlen=max_seq_len, padding='pre'))
+
+X, y = input_sequences[:, :-1], input_sequences[:, -1]
+
+model = Sequential([
+    Embedding(total_words, 32, input_length=max_seq_len - 1),
+    LSTM(64),
+    Dense(total_words, activation='softmax')
+])
+
+model.compile(loss='sparse_categorical_crossentropy', optimizer='adam', metrics=['accuracy'])
+
+# 3. Train the model and generate 2-3 new lines
+model.fit(X, y, epochs=150, verbose=0)
+
+def generate_text(seed_text, next_words=10):
+    for _ in range(next_words):
+        token_list = tokenizer.texts_to_sequences([seed_text])[0]
+        token_list = pad_sequences([token_list], maxlen=max_seq_len - 1, padding='pre')
+        predicted_index = np.argmax(model.predict(token_list, verbose=0), axis=-1)[0]
+        output_word = tokenizer.index_word.get(predicted_index, "")
+        seed_text += " " + output_word
+    return seed_text
+
+for seed in ["Artificial", "Smart", "The future"]:
+    print(generate_text(seed, next_words=10))
