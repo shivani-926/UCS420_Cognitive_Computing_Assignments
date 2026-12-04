@@ -1,0 +1,357 @@
+# ==============================================================================
+# HEALTHCARE COGNITIVE ASSISTANT (COMPLETE GOOGLE COLAB READY IMPLEMENTATION)
+# ==============================================================================
+import re
+import nltk
+import numpy as np
+import pandas as pd
+from nltk.tokenize import word_tokenize
+from nltk.corpus import stopwords
+from nltk.stem import WordNetLemmatizer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
+
+# Download required NLTK resources
+nltk.download('punkt', quiet=True)
+nltk.download('punkt_tab', quiet=True)
+nltk.download('stopwords', quiet=True)
+nltk.download('wordnet', quiet=True)
+nltk.download('omw-1.4', quiet=True)
+
+# ==============================================================================
+# 1. LABELLED CORPUS (50 QUERIES ACROSS 5 INTENT CATEGORIES)
+# ==============================================================================
+corpus = [
+    # Intent 1: symptom_check (10 queries)
+    ("I have a high fever and body aches since yesterday", "symptom_check"),
+    ("Why do I have a persistent dry cough and sore throat?", "symptom_check"),
+    ("I am experiencing severe headaches and dizziness", "symptom_check"),
+    ("My stomach hurts and I feel nauseous after eating", "symptom_check"),
+    ("I have a red itchy rash on my arms", "symptom_check"),
+    ("What causes frequent fatigue and weakness?", "symptom_check"),
+    ("I have joint pain and swelling in my knees", "symptom_check"),
+    ("I feel congested with a runny nose and sneezing", "symptom_check"),
+    ("I have been having trouble sleeping and insomnia lately", "symptom_check"),
+    ("Why is my lower back aching every morning?", "symptom_check"),
+
+    # Intent 2: medication_info (10 queries)
+    ("What is the recommended dosage for paracetamol?", "medication_info"),
+    ("Can I take ibuprofen on an empty stomach?", "medication_info"),
+    ("What are the side effects of amoxicillin antibiotics?", "medication_info"),
+    ("How should I store my insulin pens?", "medication_info"),
+    ("Can I take allergy medicine with cold syrup?", "medication_info"),
+    ("What should I do if I miss a dose of blood pressure pills?", "medication_info"),
+    ("Is aspirin safe to take daily for heart health?", "medication_info"),
+    ("How long does it take for antibiotics to start working?", "medication_info"),
+    ("Are there any drug interactions with metformin?", "medication_info"),
+    ("Can I drink alcohol while taking painkillers?", "medication_info"),
+
+    # Intent 3: appointment_booking (10 queries)
+    ("I want to book an appointment with a cardiologist", "appointment_booking"),
+    ("How do I schedule a general checkup with a doctor?", "appointment_booking"),
+    ("Can I reschedule my dermatology visit to Friday?", "appointment_booking"),
+    ("Are there any available slots for a pediatrician tomorrow?", "appointment_booking"),
+    ("I need to cancel my upcoming dental appointment", "appointment_booking"),
+    ("How can I book a teleconsultation online?", "appointment_booking"),
+    ("What are the clinic visiting hours for orthopedic specialists?", "appointment_booking"),
+    ("Please help me set up a follow-up visit with Dr. Sharma", "appointment_booking"),
+    ("Can I walk in without a prior doctor appointment?", "appointment_booking"),
+    ("I want to book a consultation for an eye exam", "appointment_booking"),
+
+    # Intent 4: preventive_care (10 queries)
+    ("What diet should I follow to lower my cholesterol?", "preventive_care"),
+    ("How much daily exercise is recommended for adults?", "preventive_care"),
+    ("Which vaccines do I need before traveling abroad?", "preventive_care"),
+    ("How can I naturally boost my immune system?", "preventive_care"),
+    ("What foods are good for managing blood sugar levels?", "preventive_care"),
+    ("How often should I get a full body health screening?", "preventive_care"),
+    ("What are the best habits to reduce daily stress?", "preventive_care"),
+    ("How many glasses of water should I drink every day?", "preventive_care"),
+    ("When should I get my annual flu shot?", "preventive_care"),
+    ("What lifestyle changes help prevent high blood pressure?", "preventive_care"),
+
+    # Intent 5: lab_diagnostics (10 queries)
+    ("How do I prepare for a fasting blood sugar test?", "lab_diagnostics"),
+    ("When will my blood test lab report be ready?", "lab_diagnostics"),
+    ("What does a high TSH level mean in a thyroid test?", "lab_diagnostics"),
+    ("Do I need a prescription for an MRI scan?", "lab_diagnostics"),
+    ("How can I download my pathology lab results online?", "lab_diagnostics"),
+    ("What is the normal range for hemoglobin in a CBC test?", "lab_diagnostics"),
+    ("Can I drink water before a lipid profile blood test?", "lab_diagnostics"),
+    ("Where can I get an X-ray and ultrasound done?", "lab_diagnostics"),
+    ("How long does it take to get biopsy results?", "lab_diagnostics"),
+    ("What does a vitamin D deficiency test measure?", "lab_diagnostics"),
+]
+
+df = pd.DataFrame(corpus, columns=["query", "intent"])
+print(f"Total Corpus Size: {len(df)} queries across {df['intent'].nunique()} intents.\n")
+
+# ==============================================================================
+# 2. HIERARCHICAL TAXONOMY (4 MAJOR CATEGORIES, 2+ SUBCATEGORIES EACH)
+# ==============================================================================
+healthcare_taxonomy = {
+    "Clinical Care": {
+        "Symptom Assessment": ["Fever", "Pain", "Respiratory Symptoms", "Dermatological Issues"],
+        "Emergency Triage": ["Cardiac Emergency", "Respiratory Distress", "Severe Trauma"]
+    },
+    "Pharmacology": {
+        "Prescription Medications": ["Antibiotics", "Antihypertensives", "Insulin"],
+        "Over-the-Counter (OTC)": ["Analgesics", "Antihistamines", "Antacids"]
+    },
+    "Diagnostics & Scheduling": {
+        "Laboratory & Imaging": ["Blood Panels", "Radiology/MRI", "Pathology Reports"],
+        "Appointment Management": ["New Booking", "Rescheduling/Cancellation", "Teleconsultation"]
+    },
+    "Preventive Health": {
+        "Nutrition & Lifestyle": ["Diet Plans", "Physical Exercise", "Stress Management"],
+        "Immunization & Screening": ["Vaccinations", "Annual Health Checkups"]
+    }
+}
+
+print("=== HIERARCHICAL TAXONOMY ===")
+for major, subs in healthcare_taxonomy.items():
+    print(f"- {major}")
+    for sub, items in subs.items():
+        print(f"    * {sub}: {', '.join(items)}")
+print()
+
+# ==============================================================================
+# 3. DOMAIN CONCEPTS (8+) & RELATIONSHIPS (10+)
+# ==============================================================================
+domain_concepts = [
+    "Patient", "Symptom", "Disease", "Medication",
+    "Doctor", "Appointment", "LabTest", "DietPlan", "EmergencyAlert"
+]
+
+domain_relationships = [
+    ("Patient", "reports", "Symptom"),
+    ("Symptom", "indicates", "Disease"),
+    ("Doctor", "diagnoses", "Disease"),
+    ("Doctor", "prescribes", "Medication"),
+    ("Medication", "treats", "Disease"),
+    ("Medication", "may_cause", "Symptom"),
+    ("Patient", "books", "Appointment"),
+    ("Appointment", "scheduled_with", "Doctor"),
+    ("Doctor", "orders", "LabTest"),
+    ("LabTest", "confirms", "Disease"),
+    ("DietPlan", "prevents", "Disease"),
+    ("Symptom", "triggers", "EmergencyAlert")
+]
+
+print(f"=== DOMAIN ONTOLOGY ({len(domain_concepts)} Concepts, {len(domain_relationships)} Relationships) ===")
+for subj, rel, obj in domain_relationships:
+    print(f"  ({subj}) --[{rel}]--> ({obj})")
+print()
+
+# ==============================================================================
+# 4. NLP PREPROCESSING (LOWERCASE, TOKENIZATION, STOPWORD REMOVAL, LEMMATIZATION)
+# ==============================================================================
+stop_words = set(stopwords.words('english'))
+lemmatizer = WordNetLemmatizer()
+
+def preprocess_text(text):
+    text = text.lower()
+    text = re.sub(r'[^a-z\s]', '', text)
+    tokens = word_tokenize(text)
+    cleaned_tokens = [lemmatizer.lemmatize(w) for w in tokens if w not in stop_words]
+    return " ".join(cleaned_tokens)
+
+df["processed_query"] = df["query"].apply(preprocess_text)
+
+# ==============================================================================
+# 5. TF-IDF FEATURE EXTRACTION & CLASSIFIER TRAINING (LOGISTIC REGRESSION)
+# ==============================================================================
+X_train, X_test, y_train, y_test = train_test_split(
+    df["processed_query"], df["intent"], test_size=0.2, random_state=42, stratify=df["intent"]
+)
+
+vectorizer = TfidfVectorizer(ngram_range=(1, 2))
+X_train_tfidf = vectorizer.fit_transform(X_train)
+X_test_tfidf = vectorizer.transform(X_test)
+
+classifier = LogisticRegression(C=5.0, max_iter=1000, random_state=42)
+classifier.fit(X_train_tfidf, y_train)
+
+# ==============================================================================
+# 6. MODEL EVALUATION (ACCURACY, PRECISION, RECALL, F1, CONFUSION MATRIX)
+# ==============================================================================
+y_pred = classifier.predict(X_test_tfidf)
+
+print("=== MODEL EVALUATION METRICS ===")
+print(f"Accuracy : {accuracy_score(y_test, y_pred):.4f}")
+print(f"Precision: {precision_score(y_test, y_pred, average='weighted', zero_division=0):.4f}")
+print(f"Recall   : {recall_score(y_test, y_pred, average='weighted', zero_division=0):.4f}")
+print(f"F1-Score : {f1_score(y_test, y_pred, average='weighted', zero_division=0):.4f}")
+print("\nClassification Report:\n", classification_report(y_test, y_pred, zero_division=0))
+print("Confusion Matrix:\n", confusion_matrix(y_test, y_pred))
+print()
+
+# Retrain on full corpus for the deployed assistant
+full_X_tfidf = vectorizer.fit_transform(df["processed_query"])
+classifier.fit(full_X_tfidf, df["intent"])
+
+# ==============================================================================
+# 7. DOMAIN-SPECIFIC KNOWLEDGE BASE
+# ==============================================================================
+knowledge_base = {
+    "symptom_check": (
+        "Symptom Guidance: Monitor your symptoms, stay hydrated, and get adequate rest. "
+        "If symptoms persist beyond 48 hours or worsen, consult a general physician for an accurate diagnosis."
+    ),
+    "medication_info": (
+        "Medication Info: Always follow the dosage prescribed by your doctor or listed on the label. "
+        "Do not mix medications or stop prescribed antibiotics early without consulting a pharmacist or physician."
+    ),
+    "appointment_booking": (
+        "Appointment Service: You can book, reschedule, or cancel in-person and teleconsultation visits "
+        "through our patient portal or by calling the clinic desk (Mon-Sat, 8 AM - 8 PM)."
+    ),
+    "preventive_care": (
+        "Preventive Care Advice: Maintain a balanced diet rich in vegetables and lean protein, aim for 150 minutes "
+        "of moderate weekly exercise, stay hydrated, and keep up with annual health screenings and vaccinations."
+    ),
+    "lab_diagnostics": (
+        "Lab & Diagnostics Info: Fasting blood tests (glucose, lipid profile) typically require 8-12 hours of fasting "
+        "(plain water is allowed). Most routine pathology reports are available online within 24 hours."
+    )
+}
+
+# ==============================================================================
+# 8 & 9. REASONING ENGINE (5+ RULES) & INTEGRATED COGNITIVE ASSISTANT
+# ==============================================================================
+EMERGENCY_KEYWORDS = [
+    "chest pain", "heart attack", "can't breathe", "cannot breathe", "shortness of breath",
+    "unconscious", "severe bleeding", "stroke", "seizure", "suicide", "overdose"
+]
+
+UNSUPPORTED_TOPICS = [
+    "insurance claim", "billing", "hospital bill", "medical loan", "veterinary",
+    "pet dog", "cosmetic surgery cost", "legal malpractice"
+]
+
+MEDICATION_DISCLAIMER_WORDS = ["dosage", "dose", "antibiotic", "insulin", "aspirin", "ibuprofen", "paracetamol", "pill"]
+FOLLOWUP_KEYWORDS = ["persistent", "severe", "worsening", "chronic", "days"]
+
+def healthcare_assistant(user_query, confidence_threshold=0.35):
+    query_lower = user_query.lower()
+
+    # RULE 1: Emergency Escalation Rule
+    if any(kw in query_lower for kw in EMERGENCY_KEYWORDS):
+        return {
+            "intent": "EMERGENCY_ESCALATION",
+            "confidence": 1.0,
+            "rule_triggered": "Rule 1: Emergency Escalation",
+            "response": (
+                "URGENT EMERGENCY ALERT: Your symptoms may indicate a life-threatening condition. "
+                "Please call emergency services (112 / 911) or go to the nearest emergency room immediately!"
+            )
+        }
+
+    # RULE 2: Unsupported Healthcare Query Rule
+    if any(topic in query_lower for topic in UNSUPPORTED_TOPICS):
+        return {
+            "intent": "UNSUPPORTED_QUERY",
+            "confidence": 0.0,
+            "rule_triggered": "Rule 2: Unsupported-Query Handling",
+            "response": (
+                "I'm sorry, I currently only assist with clinical symptoms, medications, appointments, "
+                "preventive care, and lab diagnostics. For billing, insurance, or administrative queries, "
+                "please contact the hospital helpdesk."
+            )
+        }
+
+    # Preprocess & Classify
+    processed = preprocess_text(user_query)
+    if not processed.strip():
+        return {
+            "intent": "LOW_CONFIDENCE",
+            "confidence": 0.0,
+            "rule_triggered": "Rule 3: Low-Confidence / Empty Input Handling",
+            "response": "I couldn't understand your query. Could you please describe your health question in more detail?"
+        }
+
+    vec = vectorizer.transform([processed])
+    probs = classifier.predict_proba(vec)[0]
+    max_idx = np.argmax(probs)
+    predicted_intent = classifier.classes_[max_idx]
+    confidence = probs[max_idx]
+
+    # RULE 3: Low-Confidence Handling Rule
+    if confidence < confidence_threshold:
+        return {
+            "intent": "LOW_CONFIDENCE",
+            "confidence": round(float(confidence), 3),
+            "rule_triggered": "Rule 3: Low-Confidence Handling",
+            "response": (
+                "I'm not fully confident I understood your request. Could you rephrase your question? "
+                "I can help with symptoms, medications, doctor appointments, preventive care, or lab tests."
+            )
+        }
+
+    # Retrieve base response from Knowledge Base
+    response = knowledge_base[predicted_intent]
+    rules_applied = ["Standard Knowledge Retrieval"]
+
+    # RULE 4: Medication Safety Disclaimer Rule
+    if predicted_intent == "medication_info" or any(w in query_lower for w in MEDICATION_DISCLAIMER_WORDS):
+        response += " [Safety Note: Never self-medicate without professional medical advice.]"
+        rules_applied.append("Rule 4: Medication Safety Disclaimer")
+
+    # RULE 5: Symptom Escalation / Appointment Recommendation Rule
+    if predicted_intent == "symptom_check" and any(w in query_lower for w in FOLLOWUP_KEYWORDS):
+        response += " [Recommendation: Since this sounds severe or ongoing, would you like to book a doctor appointment?]"
+        rules_applied.append("Rule 5: Follow-up Appointment Recommendation")
+
+    return {
+        "intent": predicted_intent,
+        "confidence": round(float(confidence), 3),
+        "rule_triggered": " + ".join(rules_applied),
+        "response": response
+    }
+
+# ==============================================================================
+# AUTOMATED TESTING (ALL 4 REQUIRED TEST CASES)
+# ==============================================================================
+print("=== AUTOMATED TEST SUITE ===")
+test_cases = [
+    # 1. A query belonging to each defined intent
+    ("Intent: symptom_check", "I have a fever and sore throat"),
+    ("Intent: medication_info", "What are the side effects of ibuprofen?"),
+    ("Intent: appointment_booking", "I want to schedule a visit with a cardiologist"),
+    ("Intent: preventive_care", "What foods help lower cholesterol?"),
+    ("Intent: lab_diagnostics", "Do I need to fast before a blood sugar test?"),
+    # Emergency test
+    ("Rule: Emergency", "I am having severe chest pain and cannot breathe"),
+    # 2. A differently worded query
+    ("Differently Worded Query", "My head is throbbing non-stop for three days and I feel dizzy"),
+    # 3. An unsupported healthcare query
+    ("Unsupported Healthcare Query", "How do I dispute my hospital bill and file an insurance claim?"),
+    # 4. A low-confidence query
+    ("Low-Confidence Query", "quantum banana telescope umbrella")
+]
+
+for label, q in test_cases:
+    result = healthcare_assistant(q)
+    print(f"[{label}]")
+    print(f"  Query     : {q}")
+    print(f"  Intent    : {result['intent']} (Confidence: {result['confidence']})")
+    print(f"  Rule      : {result['rule_triggered']}")
+    print(f"  Response  : {result['response']}\n")
+
+# ==============================================================================
+# 10. INTERACTIVE GOOGLE COLAB INTERFACE
+# ==============================================================================
+print("=== INTERACTIVE HEALTHCARE COGNITIVE ASSISTANT ===")
+print("Type your healthcare query below (type 'exit' or 'quit' to stop).\n")
+
+while True:
+    user_input = input("You: ").strip()
+    if user_input.lower() in ["exit", "quit", "bye"]:
+        print("Assistant: Stay healthy! Goodbye.")
+        break
+    if not user_input:
+        continue
+    res = healthcare_assistant(user_input)
+    print(f"Assistant [{res['intent']} | Conf: {res['confidence']}]: {res['response']}\n")
